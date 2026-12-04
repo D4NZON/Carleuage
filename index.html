@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8">
+  <title>Carleuage</title>
+  <style>
+    body {
+      margin: 0;
+      background: #111;
+      color: white;
+      font-family: Arial, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+    }
+    canvas {
+      background: #1e6b34;
+      border: 4px solid #fff;
+      border-radius: 8px;
+      box-shadow: 0 0 20px rgba(0,0,0,0.8);
+    }
+    .info { margin-bottom: 10px; font-size: 18px; }
+  </style>
+</head>
+<body>
+  <div class="info">Styr med <b>Piltangenterna</b> | Boost med <b>Mellanslag (Space)</b></div>
+  <canvas id="game" width="800" height="500"></canvas>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    let scoreBlue = 0;
+    let scoreOrange = 0;
+
+    const car = { x: 200, y: 250, radius: 18, angle: 0, speed: 0, boost: 100 };
+    const ball = { x: 400, y: 250, radius: 22, vx: 0, vy: 0 };
+    const keys = {};
+
+    window.addEventListener("keydown", e => keys[e.code] = true);
+    window.addEventListener("keyup", e => keys[e.code] = false);
+
+    function resetPositions() {
+      car.x = 200; car.y = 250; car.angle = 0; car.speed = 0; car.boost = 100;
+      ball.x = 400; ball.y = 250; ball.vx = 0; ball.vy = 0;
+    }
+
+    function update() {
+      // Styrning
+      if (keys["ArrowLeft"]) car.angle -= 0.06;
+      if (keys["ArrowRight"]) car.angle += 0.06;
+
+      let maxSpeed = 5;
+      if (keys["Space"] && car.boost > 0) {
+        maxSpeed = 9;
+        car.boost -= 0.8;
+      } else if (car.boost < 100) {
+        car.boost += 0.2;
+      }
+
+      if (keys["ArrowUp"]) car.speed = Math.min(car.speed + 0.3, maxSpeed);
+      else if (keys["ArrowDown"]) car.speed = Math.max(car.speed - 0.3, -3);
+      else car.speed *= 0.94;
+
+      car.x += Math.cos(car.angle) * car.speed;
+      car.y += Math.sin(car.angle) * car.speed;
+
+      // Håll bilen på planen
+      car.x = Math.max(car.radius, Math.min(canvas.width - car.radius, car.x));
+      car.y = Math.max(car.radius, Math.min(canvas.height - car.radius, car.y));
+
+      // Krock mellan bil och boll
+      const dx = ball.x - car.x;
+      const dy = ball.y - car.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist < car.radius + ball.radius) {
+        const angle = Math.atan2(dy, dx);
+        const force = Math.abs(car.speed) * 1.5 + 4;
+        ball.vx = Math.cos(angle) * force;
+        ball.vy = Math.sin(angle) * force;
+      }
+
+      // Bollens rörelse och friktion
+      ball.x += ball.vx;
+      ball.y += ball.vy;
+      ball.vx *= 0.985;
+      ball.vy *= 0.985;
+
+      // Studs mot väggar och mål
+      if (ball.y - ball.radius < 0 || ball.y + ball.radius > canvas.height) {
+        ball.vy *= -0.9;
+        ball.y = Math.max(ball.radius, Math.min(canvas.height - ball.radius, ball.y));
+      }
+
+      const inGoalY = ball.y > 170 && ball.y < 330;
+      if (ball.x - ball.radius < 0) {
+        if (inGoalY) { scoreOrange++; resetPositions(); }
+        else { ball.vx *= -0.9; ball.x = ball.radius; }
+      }
+      if (ball.x + ball.radius > canvas.width) {
+        if (inGoalY) { scoreBlue++; resetPositions(); }
+        else { ball.vx *= -0.9; ball.x = canvas.width - ball.radius; }
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Mittlinje & cirkel
+      ctx.strokeStyle = "rgba(255,255,255,0.4)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(canvas.width / 2, 0);
+      ctx.lineTo(canvas.width / 2, canvas.height);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(canvas.width / 2, canvas.height / 2, 70, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Mål
+      ctx.fillStyle = "#2980b9";
+      ctx.fillRect(0, 170, 12, 160);
+      ctx.fillStyle = "#e67e22";
+      ctx.fillRect(canvas.width - 12, 170, 12, 160);
+
+      // Poäng & Boost-mätare
+      ctx.fillStyle = "white";
+      ctx.font = "bold 28px Arial";
+      ctx.fillText(scoreBlue + "  -  " + scoreOrange, canvas.width / 2 - 38, 40);
+      ctx.font = "16px Arial";
+      ctx.fillText("Boost: " + Math.round(car.boost) + "%", 20, 30);
+
+      // Bil
+      ctx.save();
+      ctx.translate(car.x, car.y);
+      ctx.rotate(car.angle);
+      ctx.fillStyle = "#3498db";
+      ctx.fillRect(-18, -12, 36, 24);
+      ctx.fillStyle = "#ecf0f1";
+      ctx.fillRect(4, -10, 10, 20); // Framruta
+      ctx.restore();
+
+      // Boll
+      ctx.beginPath();
+      ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+      ctx.fillStyle = "white";
+      ctx.fill();
+      ctx.strokeStyle = "#333";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    loop();
+  </script>
+</body>
+</html>
