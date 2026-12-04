@@ -2,164 +2,523 @@
 <html lang="sv">
 <head>
   <meta charset="UTF-8">
-  <title>Carleuage</title>
+  <title>Carleuage 3D</title>
   <style>
-    body {
-      margin: 0;
-      background: #111;
-      color: white;
-      font-family: Arial, sans-serif;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      height: 100vh;
+    body { margin: 0; overflow: hidden; background: #000; font-family: 'Segoe UI', Arial, sans-serif; user-select: none; }
+    #hud {
+      position: absolute; top: 15px; width: 100%; display: flex; justify-content: space-between;
+      padding: 0 30px; box-sizing: border-box; color: white; pointer-events: none;
     }
-    canvas {
-      background: #1e6b34;
-      border: 4px solid #fff;
-      border-radius: 8px;
-      box-shadow: 0 0 20px rgba(0,0,0,0.8);
+    .scoreboard {
+      background: rgba(0, 0, 0, 0.7); padding: 10px 25px; border-radius: 10px;
+      font-size: 28px; font-weight: bold; border: 2px solid #444;
     }
-    .info { margin-bottom: 10px; font-size: 18px; }
+    .blue { color: #3498db; }
+    .orange { color: #e67e22; }
+    #boost-container {
+      position: absolute; bottom: 25px; right: 30px; width: 220px; background: rgba(0,0,0,0.7);
+      padding: 12px; border-radius: 10px; border: 2px solid #555; color: white; text-align: center;
+    }
+    #boost-bar {
+      width: 100%; height: 18px; background: #333; border-radius: 9px; overflow: hidden; margin-top: 6px;
+    }
+    #boost-fill {
+      width: 100%; height: 100%; background: linear-gradient(90deg, #f39c12, #e74c3c); transition: width 0.05s;
+    }
+    #controls {
+      position: absolute; bottom: 25px; left: 30px; background: rgba(0,0,0,0.6);
+      color: #ddd; padding: 12px 16px; border-radius: 10px; font-size: 14px; line-height: 1.6;
+    }
+    #cam-status {
+      position: absolute; top: 80px; left: 50%; transform: translateX(-50%);
+      background: rgba(230, 126, 34, 0.85); color: white; padding: 5px 15px;
+      border-radius: 20px; font-weight: bold; font-size: 14px;
+    }
+    #goal-banner {
+      position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%) scale(0.5);
+      font-size: 72px; font-weight: 900; color: white; text-shadow: 0 0 25px #000;
+      letter-spacing: 6px; opacity: 0; pointer-events: none; transition: all 0.25s ease-out;
+    }
+    #goal-banner.show {
+      opacity: 1; transform: translate(-50%, -50%) scale(1.1);
+    }
   </style>
+  <script src="https://cloudflare.com"></script>
 </head>
 <body>
-  <div class="info">Styr med <b>Piltangenterna</b> | Boost med <b>Mellanslag (Space)</b></div>
-  <canvas id="game" width="800" height="500"></canvas>
+
+  <div id="hud">
+    <div style="width: 150px;"></div>
+    <div class="scoreboard">
+      <span class="blue" id="scoreBlue">0</span> - <span class="orange" id="scoreOrange">0</span>
+    </div>
+    <div style="width: 150px;"></div>
+  </div>
+
+  <div id="cam-status">BALL CAM: PÅ (Tryck B)</div>
+  <div id="goal-banner">MÅL!</div>
+
+  <div id="controls">
+    <b>W A S D</b> : Kör & Sväng<br>
+    <b>SPACE</b> : Hoppa<br>
+    <b>SHIFT</b> : Boost<br>
+    <b>B</b> : Växla Ball Cam / Bilkamera
+  </div>
+
+  <div id="boost-container">
+    <div style="font-weight: bold; font-size: 16px;">BOOST: <span id="boost-text">100</span>%</div>
+    <div id="boost-bar"><div id="boost-fill"></div></div>
+  </div>
 
   <script>
-    const canvas = document.getElementById("game");
-    const ctx = canvas.getContext("2d");
+    // --- SCEN, KAMERA & RENDERER ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1a2536);
+    scene.fog = new THREE.Fog(0x1a2536, 80, 260);
 
-    let scoreBlue = 0;
-    let scoreOrange = 0;
+    const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 500);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
 
-    const car = { x: 200, y: 250, radius: 18, angle: 0, speed: 0, boost: 100 };
-    const ball = { x: 400, y: 250, radius: 22, vx: 0, vy: 0 };
-    const keys = {};
+    // --- LJUS ---
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.55);
+    scene.add(ambientLight);
 
-    window.addEventListener("keydown", e => keys[e.code] = true);
-    window.addEventListener("keyup", e => keys[e.code] = false);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+    dirLight.position.set(40, 80, 50);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 2048;
+    dirLight.shadow.mapSize.height = 2048;
+    const d = 80;
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    scene.add(dirLight);
 
-    function resetPositions() {
-      car.x = 200; car.y = 250; car.angle = 0; car.speed = 0; car.boost = 100;
-      ball.x = 400; ball.y = 250; ball.vx = 0; ball.vy = 0;
+    // --- ARENA ---
+    const FIELD_W = 80;
+    const FIELD_L = 130;
+    const GOAL_W = 24;
+    const GOAL_H = 12;
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(FIELD_W, FIELD_L),
+      new THREE.MeshStandardMaterial({ color: 0x27ae60, roughness: 0.8 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const lineMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+    const midLine = new THREE.Mesh(new THREE.PlaneGeometry(FIELD_W, 0.6), lineMat);
+    midLine.rotation.x = -Math.PI / 2;
+    midLine.position.y = 0.02;
+    scene.add(midLine);
+
+    const midCircle = new THREE.Mesh(new THREE.RingGeometry(11.5, 12.1, 48), lineMat);
+    midCircle.rotation.x = -Math.PI / 2;
+    midCircle.position.y = 0.02;
+    scene.add(midCircle);
+
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x3498db, transparent: true, opacity: 0.25 });
+    const wallHeight = 18;
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(1, wallHeight, FIELD_L), wallMat);
+    leftWall.position.set(-FIELD_W / 2, wallHeight / 2, 0);
+    scene.add(leftWall);
+
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(1, wallHeight, FIELD_L), wallMat);
+    rightWall.position.set(FIELD_W / 2, wallHeight / 2, 0);
+    scene.add(rightWall);
+
+    function createGoal(zPos, color) {
+      const group = new THREE.Group();
+      const postMat = new THREE.MeshStandardMaterial({ color: color, emissive: color, emissiveIntensity: 0.3 });
+      const netMat = new THREE.MeshStandardMaterial({ color: color, transparent: true, opacity: 0.2, side: THREE.DoubleSide });
+
+      const leftPost = new THREE.Mesh(new THREE.BoxGeometry(1, GOAL_H, 1), postMat);
+      leftPost.position.set(-GOAL_W / 2, GOAL_H / 2, 0);
+      const rightPost = new THREE.Mesh(new THREE.BoxGeometry(1, GOAL_H, 1), postMat);
+      rightPost.position.set(GOAL_W / 2, GOAL_H / 2, 0);
+      const crossBar = new THREE.Mesh(new THREE.BoxGeometry(GOAL_W + 1, 1, 1), postMat);
+      crossBar.position.set(0, GOAL_H, 0);
+
+      const backNet = new THREE.Mesh(new THREE.BoxGeometry(GOAL_W, GOAL_H, 8), netMat);
+      backNet.position.set(0, GOAL_H / 2, zPos > 0 ? 4 : -4);
+
+      group.add(leftPost, rightPost, crossBar, backNet);
+      group.position.z = zPos;
+      scene.add(group);
     }
+    createGoal(FIELD_L / 2, 0x3498db);
+    createGoal(-FIELD_L / 2, 0xe67e22);
 
-    function update() {
-      // Styrning
-      if (keys["ArrowLeft"]) car.angle -= 0.06;
-      if (keys["ArrowRight"]) car.angle += 0.06;
+    // --- BOOST PANELS ---
+    const boostPads = [];
+     const padPositions = [
+      [-25, -40], [25, -40],
+      [-30, 0], [30, 0],
+      [-25, 40], [25, 40],
+      [0, -25],   [0, 25]
+    ];
 
-      let maxSpeed = 5;
-      if (keys["Space"] && car.boost > 0) {
-        maxSpeed = 9;
-        car.boost -= 0.8;
-      } else if (car.boost < 100) {
-        car.boost += 0.2;
-      }
+    const padGeo = new THREE.CylinderGeometry(2.2, 2.2, 0.3, 20);
+    padPositions.forEach(([px, pz]) => {
+      const mat = new THREE.MeshStandardMaterial({ color: 0xf39c12, emissive: 0xe67e22, emissiveIntensity: 0.8 });
+      const mesh = new THREE.Mesh(padGeo, mat);
+      mesh.position.set(px, 0.15, pz);
+      scene.add(mesh);
 
-      if (keys["ArrowUp"]) car.speed = Math.min(car.speed + 0.3, maxSpeed);
-      else if (keys["ArrowDown"]) car.speed = Math.max(car.speed - 0.3, -3);
-      else car.speed *= 0.94;
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.9, 12, 12),
+        new THREE.MeshBasicMaterial({ color: 0xffd700 })
+      );
+      orb.position.set(px, 1.4, pz);
+      scene.add(orb);
 
-      car.x += Math.cos(car.angle) * car.speed;
-      car.y += Math.sin(car.angle) * car.speed;
+      boostPads.push({ x: px, z: pz, active: true, timer: 0, orb: orb, mat: mat });
+    });
 
-      // Håll bilen på planen
-      car.x = Math.max(car.radius, Math.min(canvas.width - car.radius, car.x));
-      car.y = Math.max(car.radius, Math.min(canvas.height - car.radius, car.y));
+    // --- SPELARBIL ---
+    const carGroup = new THREE.Group();
+    const bodyMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 1.3, 5.2),
+      new THREE.MeshStandardMaterial({ color: 0x2980b9, metalness: 0.4, roughness: 0.3 })
+    );
+    bodyMesh.position.y = 1.0;
+    bodyMesh.castShadow = true;
+    carGroup.add(bodyMesh);
 
-      // Krock mellan bil och boll
-      const dx = ball.x - car.x;
-      const dy = ball.y - car.y;
-      const dist = Math.hypot(dx, dy);
+    const cabinMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 1.0, 2.6),
+      new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 0.8, roughness: 0.1 })
+    );
+    cabinMesh.position.set(0, 1.9, -0.2);
+    cabinMesh.castShadow = true;
+    carGroup.add(cabinMesh);
 
-      if (dist < car.radius + ball.radius) {
-        const angle = Math.atan2(dy, dx);
-        const force = Math.abs(car.speed) * 1.5 + 4;
-        ball.vx = Math.cos(angle) * force;
-        ball.vy = Math.sin(angle) * force;
-      }
+    const flameMesh = new THREE.Mesh(
+      new THREE.ConeGeometry(0.7, 2.5, 12),
+      new THREE.MeshBasicMaterial({ color: 0xff5500 })
+    );
+    flameMesh.rotation.x = Math.PI / 2;
+    flameMesh.position.set(0, 1.0, 3.6);
+    flameMesh.visible = false;
+    carGroup.add(flameMesh);
 
-      // Bollens rörelse och friktion
-      ball.x += ball.vx;
-      ball.y += ball.vy;
-      ball.vx *= 0.985;
-      ball.vy *= 0.985;
+    const wheelGeo = new THREE.CylinderGeometry(0.7, 0.7, 0.5, 16);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x222222 });
+    [[-1.7, 0.7, 1.6], [1.7, 0.7, 1.6], [-1.7, 0.7, -1.6], [1.7, 0.7, -1.6]].forEach(pos => {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.position.set(...pos);
+      carGroup.add(w);
+    });
+    scene.add(carGroup);
 
-      // Studs mot väggar och mål
-      if (ball.y - ball.radius < 0 || ball.y + ball.radius > canvas.height) {
-        ball.vy *= -0.9;
-        ball.y = Math.max(ball.radius, Math.min(canvas.height - ball.radius, ball.y));
-      }
+    // --- BOLL ---
+    const BALL_RADIUS = 3.2;
+    const ballMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(BALL_RADIUS, 32, 32),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.3, roughness: 0.4 })
+    );
+    ballMesh.castShadow = true;
+    scene.add(ballMesh);
 
-      const inGoalY = ball.y > 170 && ball.y < 330;
-      if (ball.x - ball.radius < 0) {
-        if (inGoalY) { scoreOrange++; resetPositions(); }
-        else { ball.vx *= -0.9; ball.x = ball.radius; }
-      }
-      if (ball.x + ball.radius > canvas.width) {
-        if (inGoalY) { scoreBlue++; resetPositions(); }
-        else { ball.vx *= -0.9; ball.x = canvas.width - ball.radius; }
-      }
-    }
+    // --- GOAL EXPLOSION SYSTEM ---
+    const explosionParticles = [];
+    let shockwaveMesh = null;
+    let cameraShake = 0;
+    let goalCelebrationTimer = 0;
 
-    function draw() {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    function triggerGoalExplosion(pos, colorHex, cssColor, teamName) {
+      ballMesh.visible = false;
+      cameraShake = 1.6;
+      goalCelebrationTimer = 150; // ~2.5 sekunder paus för explosionen
 
-      // Mittlinje & cirkel
-      ctx.strokeStyle = "rgba(255,255,255,0.4)";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(canvas.width / 2, 0);
-      ctx.lineTo(canvas.width / 2, canvas.height);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(canvas.width / 2, canvas.height / 2, 70, 0, Math.PI * 2);
-      ctx.stroke();
+      // Visa MÅL-banner
+      const banner = document.getElementById("goal-banner");
+      banner.textContent = teamName + " GÖR MÅL!";
+      banner.style.textShadow = `0 0 30px ${cssColor}, 0 0 10px #000`;
+      banner.classList.add("show");
 
-      // Mål
-      ctx.fillStyle = "#2980b9";
-      ctx.fillRect(0, 170, 12, 160);
-      ctx.fillStyle = "#e67e22";
-      ctx.fillRect(canvas.width - 12, 170, 12, 160);
+      // Skapa expanderande tryckvåg (sfär)
+      shockwaveMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(1, 32, 32),
+        new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.85, wireframe: false })
+      );
+      shockwaveMesh.position.copy(pos);
+      scene.add(shockwaveMesh);
 
-      // Poäng & Boost-mätare
-      ctx.fillStyle = "white";
-      ctx.font = "bold 28px Arial";
-      ctx.fillText(scoreBlue + "  -  " + scoreOrange, canvas.width / 2 - 38, 40);
-      ctx.font = "16px Arial";
-      ctx.fillText("Boost: " + Math.round(car.boost) + "%", 20, 30);
+      // Skapa 80 flygande partiklar
+      const partGeo = new THREE.BoxGeometry(0.9, 0.9, 0.9);
+      for (let i = 0; i < 80; i++) {
+        const partMat = new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? colorHex : 0xffffff });
+        const mesh = new THREE.Mesh(partGeo, partMat);
+        mesh.position.copy(pos);
 
-      // Bil
-      ctx.save();
-      ctx.translate(car.x, car.y);
-      ctx.rotate(car.angle);
-      ctx.fillStyle = "#3498db";
-      ctx.fillRect(-18, -12, 36, 24);
-      ctx.fillStyle = "#ecf0f1";
-      ctx.fillRect(4, -10, 10, 20); // Framruta
-      ctx.restore();
-
-      // Boll
-      ctx.beginPath();
-      ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
-      ctx.fillStyle = "white";
-      ctx.fill();
-      ctx.strokeStyle = "#333";
-      ctx.lineWidth = 3;
-      ctx.stroke();
-    }
-
-    function loop() {
-      update();
-      draw();
-      requestAnimationFrame(loop);
-    }
-
-    loop();
-  </script>
+        // Slumpmässig riktning utåt i 3D
+Använd koden med försiktighet.
+const theta = Math.random() * Math.PI * 2;
+const phi = Math.acos((Math.random() * 2) - 1);
+const speed = 0.6 + Math.random() * 1.6;
+const vel = new THREE.Vector3(
+Math.sin(phi) * Math.cos(theta) * speed,
+Math.abs(Math.cos(phi)) * speed + 0.3,
+Math.sin(phi) * Math.sin(theta) * speed
+);
+scene.add(mesh);
+explosionParticles.push({ mesh, vel, life: 1.0 });
+}
+// Skjut iväg bilen om den är nära explosionen!
+const blastDir = new THREE.Vector3().subVectors(car.pos, pos);
+const blastDist = blastDir.length();
+if (blastDist < 45) {
+blastDir.normalize();
+const pushForce = (45 - blastDist) * 0.06;
+car.knockback.addScaledVector(blastDir, pushForce);
+car.vel.y = 0.6;
+car.onGround = false;
+}
+}
+function updateExplosions() {
+if (shockwaveMesh) {
+shockwaveMesh.scale.addScalar(1.3);
+shockwaveMesh.material.opacity -= 0.035;
+if (shockwaveMesh.material.opacity <= 0) {
+scene.remove(shockwaveMesh);
+shockwaveMesh = null;
+}
+}
+for (let i = explosionParticles.length - 1; i >= 0; i--) {
+const p = explosionParticles[i];
+p.mesh.position.add(p.vel);
+p.vel.y -= 0.025; // Gravitation på gnistorna
+p.mesh.rotation.x += 0.15;
+p.mesh.rotation.y += 0.15;
+p.life -= 0.015;
+p.mesh.scale.setScalar(Math.max(0.01, p.life));
+if (p.life <= 0) {
+scene.remove(p.mesh);
+explosionParticles.splice(i, 1);
+}
+}
+if (cameraShake > 0) {
+cameraShake *= 0.92;
+if (cameraShake < 0.02) cameraShake = 0;
+}
+}
+// --- SPELVARIABLER & FYSIK ---
+let scoreBlue = 0, scoreOrange = 0;
+let ballCam = true;
+const car = {
+pos: new THREE.Vector3(0, 0, 35),
+vel: new THREE.Vector3(0, 0, 0),
+knockback: new THREE.Vector3(0, 0, 0),
+angle: 0,
+speed: 0,
+boost: 100,
+onGround: true
+};
+const ball = {
+pos: new THREE.Vector3(0, BALL_RADIUS, 0),
+vel: new THREE.Vector3(0, 0, 0)
+};
+function resetPositions() {
+car.pos.set(0, 0, 35);
+car.vel.set(0, 0, 0);
+car.knockback.set(0, 0, 0);
+car.angle = 0;
+car.speed = 0;
+car.boost = 100;
+ball.pos.set(0, BALL_RADIUS + 4, 0);
+ball.vel.set(0, 0, 0);
+ballMesh.visible = true;
+document.getElementById("goal-banner").classList.remove("show");
+}
+resetPositions();
+// --- KONTROLLER ---
+const keys = {};
+window.addEventListener("keydown", e => {
+keys[e.code] = true;
+if (e.code === "KeyB") {
+ballCam = !ballCam;
+const statusEl = document.getElementById("cam-status");
+statusEl.textContent = ballCam ? "BALL CAM: PÅ (Tryck B)" : "BALL CAM: AV - BILKAMERA (Tryck B)";
+statusEl.style.background = ballCam ? "rgba(230, 126, 34, 0.85)" : "rgba(52, 152, 219, 0.85)";
+}
+if (e.code === "Space" && car.onGround) {
+car.vel.y = 0.48;
+car.onGround = false;
+}
+});
+window.addEventListener("keyup", e => keys[e.code] = false);
+// --- UPPDATERINGSLOOP ---
+function update() {
+updateExplosions();
+// Om vi firar ett mål just nu, räkna ner till avspark
+if (goalCelebrationTimer > 0) {
+goalCelebrationTimer--;
+if (goalCelebrationTimer === 0) {
+resetPositions();
+}
+}
+// Styrning (W A S D)
+const turnSpeed = 0.045;
+if (keys["KeyA"]) car.angle += turnSpeed;
+if (keys["KeyD"]) car.angle -= turnSpeed;
+let maxSpeed = 0.65;
+let isBoosting = false;
+if ((keys["ShiftLeft"] || keys["ShiftRight"]) && car.boost > 0) {
+maxSpeed = 1.15;
+car.boost = Math.max(0, car.boost - 0.5);
+isBoosting = true;
+}
+flameMesh.visible = isBoosting;
+if (keys["KeyW"] || isBoosting) {
+car.speed = Math.min(car.speed + 0.03, maxSpeed);
+} else if (keys["KeyS"]) {
+car.speed = Math.max(car.speed - 0.03, -0.4);
+} else {
+car.speed *= 0.95;
+}
+const forwardX = -Math.sin(car.angle);
+const forwardZ = -Math.cos(car.angle);
+car.pos.x += forwardX * car.speed + car.knockback.x;
+car.pos.z += forwardZ * car.speed + car.knockback.z;
+car.knockback.multiplyScalar(0.92);
+// Gravitation & hopp
+car.pos.y += car.vel.y;
+if (car.pos.y > 0) {
+car.vel.y -= 0.022;
+} else {
+car.pos.y = 0;
+car.vel.y = 0;
+car.onGround = true;
+}
+// Håll bilen innanför väggarna
+car.pos.x = Math.max(-FIELD_W / 2 + 2.5, Math.min(FIELD_W / 2 - 2.5, car.pos.x));
+car.pos.z = Math.max(-FIELD_L / 2 + 2.5, Math.min(FIELD_L / 2 - 2.5, car.pos.z));
+carGroup.position.copy(car.pos);
+carGroup.rotation.y = car.angle;
+carGroup.rotation.x = car.onGround ? 0 : car.vel.y * 0.4;
+// --- BOOST PADS ---
+boostPads.forEach(pad => {
+if (pad.active) {
+pad.orb.rotation.y += 0.05;
+const dist = Math.hypot(car.pos.x - pad.x, car.pos.z - pad.z);
+if (dist < 3.5 && car.pos.y < 3 && car.boost < 100) {
+car.boost = Math.min(100, car.boost + 45);
+pad.active = false;
+pad.timer = 300;
+pad.orb.visible = false;
+pad.mat.emissiveIntensity = 0.1;
+}
+} else {
+pad.timer--;
+if (pad.timer <= 0) {
+pad.active = true;
+pad.orb.visible = true;
+pad.mat.emissiveIntensity = 0.8;
+}
+}
+});
+document.getElementById("boost-text").textContent = Math.round(car.boost);
+document.getElementById("boost-fill").style.width = car.boost + "%";
+// --- BOLLFYSIK (endast när bollen är aktiv) ---
+if (goalCelebrationTimer === 0) {
+const carCenter = new THREE.Vector3(car.pos.x, car.pos.y + 1.2, car.pos.z);
+const diff = new THREE.Vector3().subVectors(ball.pos, carCenter);
+const dist = diff.length();
+const minDist = BALL_RADIUS + 2.4;
+if (dist < minDist) {
+diff.normalize();
+const hitPower = Math.abs(car.speed) * 1.4 + 0.35;
+ball.vel.x = diff.x * hitPower;
+ball.vel.z = diff.z * hitPower;
+ball.vel.y = Math.max(0.25, diff.y * hitPower + 0.2);
+ball.pos.copy(carCenter).addScaledVector(diff, minDist);
+}
+ball.pos.add(ball.vel);
+ball.vel.y -= 0.016;
+ball.vel.x *= 0.99;
+ball.vel.z *= 0.99;
+if (ball.pos.y < BALL_RADIUS) {
+ball.pos.y = BALL_RADIUS;
+ball.vel.y *= -0.75;
+}
+if (ball.pos.x - BALL_RADIUS < -FIELD_W / 2) {
+ball.pos.x = -FIELD_W / 2 + BALL_RADIUS;
+ball.vel.x *= -0.8;
+} else if (ball.pos.x + BALL_RADIUS > FIELD_W / 2) {
+ball.pos.x = FIELD_W / 2 - BALL_RADIUS;
+ball.vel.x *= -0.8;
+}
+const inGoalX = Math.abs(ball.pos.x) < GOAL_W / 2;
+const inGoalY = ball.pos.y < GOAL_H;
+if (ball.pos.z - BALL_RADIUS < -FIELD_L / 2) {
+if (inGoalX && inGoalY) {
+scoreBlue++;
+document.getElementById("scoreBlue").textContent = scoreBlue;
+triggerGoalExplosion(ball.pos.clone(), 0x3498db, "#3498db", "BLÅ");
+} else {
+ball.pos.z = -FIELD_L / 2 + BALL_RADIUS;
+ball.vel.z *= -0.8;
+}
+} else if (ball.pos.z + BALL_RADIUS > FIELD_L / 2) {
+if (inGoalX && inGoalY) {
+scoreOrange++;
+document.getElementById("scoreOrange").textContent = scoreOrange;
+triggerGoalExplosion(ball.pos.clone(), 0xe67e22, "#e67e22", "ORANGE");
+} else {
+ball.pos.z = FIELD_L / 2 - BALL_RADIUS;
+ball.vel.z *= -0.8;
+}
+}
+ballMesh.position.copy(ball.pos);
+ballMesh.rotation.x += ball.vel.z * 0.2;
+ballMesh.rotation.z -= ball.vel.x * 0.2;
+}
+// --- KAMERA ---
+if (ballCam) {
+const dirToBall = new THREE.Vector3().subVectors(ball.pos, car.pos);
+dirToBall.y = 0;
+if (dirToBall.length() > 0.1) dirToBall.normalize();
+else dirToBall.set(0, 0, -1);
+const targetCamPos = new THREE.Vector3()
+.copy(car.pos)
+.addScaledVector(dirToBall, -14);
+targetCamPos.y = car.pos.y + 6.5;
+camera.position.lerp(targetCamPos, 0.12);
+const lookTarget = new THREE.Vector3(ball.pos.x, Math.max(2, ball.pos.y), ball.pos.z);
+camera.lookAt(lookTarget);
+} else {
+const offsetX = Math.sin(car.angle) * 14;
+const offsetZ = Math.cos(car.angle) * 14;
+const targetCamPos = new THREE.Vector3(car.pos.x + offsetX, car.pos.y + 6, car.pos.z + offsetZ);
+camera.position.lerp(targetCamPos, 0.15);
+camera.lookAt(car.pos.x - Math.sin(car.angle) * 10, car.pos.y + 2, car.pos.z - Math.cos(car.angle) * 10);
+}
+// Lägg till kameraskak vid explosion
+if (cameraShake > 0) {
+camera.position.x += (Math.random() - 0.5) * cameraShake;
+camera.position.y += (Math.random() - 0.5) * cameraShake;
+camera.position.z += (Math.random() - 0.5) * cameraShake;
+}
+}
+function animate() {
+requestAnimationFrame(animate);
+update();
+renderer.render(scene, camera);
+}
+window.addEventListener("resize", () => {
+camera.aspect = window.innerWidth / window.innerHeight;
+camera.updateProjectionMatrix();
+renderer.setSize(window.innerWidth, window.innerHeight);
+});
+animate();
+</script>
 </body>
 </html>
