@@ -469,7 +469,7 @@ ctx.fill();
 const bp = project(ball.x, ball.y, ball.z);
 if (bp) {
 const r = Math.max(5, BALL_R * bp.scale);
-const grad = ctx.createRadialGradient(bp.sx - r0.3, bp.sy - r0.3, r*0.1, bp.sx, bp.sy, r);
+const grad = ctx.createRadialGradient(bp.sx - r * 0.3, bp.sy - r * 0.3, r * 0.1, bp.sx, bp.sy, r);
 grad.addColorStop(0, "#ffffff");
 grad.addColorStop(0.7, "#bdc3c7");
 grad.addColorStop(1, "#2c3e50");
