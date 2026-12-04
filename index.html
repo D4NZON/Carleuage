@@ -290,7 +290,6 @@
           const nx = dx / dist, ny = dy / dist, nz = dz / dist;
           const force = Math.abs(car.speed) * 1.4 + 4.5;
           ball.vx = nx * force;
-Använd koden med försiktighet.
 ball.vz = nz * force;
 ball.vy = Math.max(3.5, ny * force + 2.5);
 ball.x = car.x + nx * minDist;
