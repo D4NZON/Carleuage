@@ -51,11 +51,12 @@
     </div>
   </div>
 
-  <div id="cam-status">BALL CAM: PÅ (Tryck B)</div>
+  <div id="cam-status">BALL CAM: PÅ (Tryck B eller Piltangenter)</div>
   <div id="goal-banner">MÅL!</div>
 
   <div id="controls">
-    <b>W A S D</b> : Kör & Sväng<br>
+    <b>W A S D</b> : Kör & Sväng bilen<br>
+    <b>PILTANGENTER</b> : Titta runt / Höj & sänk kameran<br>
     <b>SPACE</b> : Hoppa<br>
     <b>SHIFT</b> : Boost<br>
     <b>B</b> : Växla Ball Cam / Bilkamera
@@ -91,6 +92,10 @@
     let goalTimer = 0;
     let shake = 0;
 
+    // Kameravinklar (relativt till bilen)
+    let camYawRelative = 0;
+    let camHeightOffset = 75;
+
     const car = { x: 0, y: 0, z: 350, vy: 0, kx: 0, kz: 0, angle: 0, speed: 0, boost: 100, onGround: true };
     const ball = { x: 0, y: BALL_R + 40, z: 0, vx: 0, vy: 0, vz: 0 };
     const cam = { x: 0, y: 80, z: 500, yaw: 0, pitch: -0.25 };
@@ -110,9 +115,16 @@
     let particles = [];
     let shockwaves = [];
 
+    function updateCamStatus() {
+      const el = document.getElementById("cam-status");
+      el.textContent = ballCam ? "BALL CAM: PÅ (Tryck B)" : "BILKAMERA: Följer bilen (Tryck B för Ball Cam)";
+      el.style.background = ballCam ? "rgba(230, 126, 34, 0.9)" : "rgba(52, 152, 219, 0.9)";
+    }
+
     function resetPositions() {
       car.x = 0; car.y = 0; car.z = 350; car.vy = 0; car.kx = 0; car.kz = 0;
       car.angle = 0; car.speed = 0; car.boost = 100; car.onGround = true;
+      camYawRelative = 0;
       ball.x = 0; ball.y = BALL_R + 60; ball.z = 0; ball.vx = 0; ball.vy = 0; ball.vz = 0;
       document.getElementById("goal-banner").classList.remove("show");
     }
@@ -142,7 +154,6 @@
         });
       }
 
-      // Tryckvåg som kastar iväg bilen
       const dx = car.x - x;
       const dz = car.z - z;
       const dist = Math.hypot(dx, dz);
@@ -158,13 +169,23 @@
     // --- KONTROLLER ---
     const keys = {};
     window.addEventListener("keydown", e => {
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) {
+        e.preventDefault();
+      }
       keys[e.code] = true;
+
       if (e.code === "KeyB") {
         ballCam = !ballCam;
-        const el = document.getElementById("cam-status");
-        el.textContent = ballCam ? "BALL CAM: PÅ (Tryck B)" : "BALL CAM: AV - BILKAMERA (Tryck B)";
-        el.style.background = ballCam ? "rgba(230, 126, 34, 0.9)" : "rgba(52, 152, 219, 0.9)";
+        if (!ballCam) camYawRelative = 0;
+        updateCamStatus();
       }
+
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code) && ballCam) {
+        ballCam = false;
+        camYawRelative = 0;
+        updateCamStatus();
+      }
+
       if (e.code === "Space" && car.onGround) {
         car.vy = 8.5;
         car.onGround = false;
@@ -178,19 +199,16 @@
       let dy = y - cam.y;
       let dz = z - cam.z;
 
-      // Rotera runt Y (yaw)
       const cosY = Math.cos(-cam.yaw);
       const sinY = Math.sin(-cam.yaw);
       let rx = dx * cosY - dz * sinY;
       let rz = dx * sinY + dz * cosY;
 
-      // Rotera runt X (pitch)
       const cosP = Math.cos(-cam.pitch);
       const sinP = Math.sin(-cam.pitch);
       let ry = dy * cosP - rz * sinP;
       rz = dy * sinP + rz * cosP;
 
-      // Kameran tittar mot -Z, så vänd på djupet
       const depth = -rz;
       if (depth <= 10) return null;
 
@@ -234,8 +252,20 @@
         if (goalTimer === 0) resetPositions();
       }
 
+      // Styr bilen med WASD
       if (keys["KeyA"]) car.angle += 0.045;
       if (keys["KeyD"]) car.angle -= 0.045;
+
+      // Vrid och höj/sänk kameran med piltangenterna
+      if (keys["ArrowLeft"]) camYawRelative += 0.04;
+      if (keys["ArrowRight"]) camYawRelative -= 0.04;
+      if (keys["ArrowUp"]) camHeightOffset = Math.min(220, camHeightOffset + 3);
+      if (keys["ArrowDown"]) camHeightOffset = Math.max(30, camHeightOffset - 3);
+
+      // Centrera kameran mjukt bakom bilen när man kör framåt utan att hålla inne vänster/höger pil
+      if (!keys["ArrowLeft"] && !keys["ArrowRight"] && Math.abs(car.speed) > 1) {
+        camYawRelative *= 0.92;
+      }
 
       let maxSpd = 7.5;
       let boosting = false;
@@ -260,36 +290,32 @@
 
       car.x = Math.max(-FIELD_W / 2 + 25, Math.min(FIELD_W / 2 - 25, car.x));
       car.z = Math.max(-FIELD_L / 2 + 25, Math.min(FIELD_L / 2 - 25, car.z));
-
-      // Boost-paneler
-      boostPads.forEach(pad => {
-        if (pad.active) {
-          if (Math.hypot(car.x - pad.x, car.z - pad.z) < 42 && car.y < 30 && car.boost < 100) {
-            car.boost = Math.min(100, car.boost + 45);
-            pad.active = false;
-            pad.timer = 300;
-          }
-        } else {
-          pad.timer--;
-          if (pad.timer <= 0) pad.active = true;
-        }
-      });
-
-      document.getElementById("boost-text").textContent = Math.round(car.boost);
-      document.getElementById("boost-fill").style.width = car.boost + "%";
-
-      // Bollfysik
-      if (goalTimer === 0) {
-        const dx = ball.x - car.x;
-        const dy = ball.y - (car.y + 15);
-        const dz = ball.z - car.z;
-        const dist = Math.hypot(dx, dy, dz);
-        const minDist = BALL_R + 26;
-
-        if (dist < minDist && dist > 0.1) {
-          const nx = dx / dist, ny = dy / dist, nz = dz / dist;
-          const force = Math.abs(car.speed) * 1.4 + 4.5;
-          ball.vx = nx * force;
+// Boost-paneler
+boostPads.forEach(pad => {
+if (pad.active) {
+if (Math.hypot(car.x - pad.x, car.z - pad.z) < 42 && car.y < 30 && car.boost < 100) {
+car.boost = Math.min(100, car.boost + 45);
+pad.active = false;
+pad.timer = 300;
+}
+} else {
+pad.timer--;
+if (pad.timer <= 0) pad.active = true;
+}
+});
+document.getElementById("boost-text").textContent = Math.round(car.boost);
+document.getElementById("boost-fill").style.width = car.boost + "%";
+// Bollfysik
+if (goalTimer === 0) {
+const dx = ball.x - car.x;
+const dy = ball.y - (car.y + 15);
+const dz = ball.z - car.z;
+const dist = Math.hypot(dx, dy, dz);
+const minDist = BALL_R + 26;
+if (dist < minDist && dist > 0.1) {
+const nx = dx / dist, ny = dy / dist, nz = dz / dist;
+const force = Math.abs(car.speed) * 1.4 + 4.5;
+ball.vx = nx * force;
 ball.vz = nz * force;
 ball.vy = Math.max(3.5, ny * force + 2.5);
 ball.x = car.x + nx * minDist;
@@ -339,29 +365,36 @@ s.r += 14;
 s.alpha -= 0.035;
 if (s.alpha <= 0) shockwaves.splice(i, 1);
 }
-// Kamera
+// --- KAMERA SOM FÖLJER BILEN & STANNAR INNANFÖR BANAN ---
 let targetX, targetY, targetZ, lookX, lookY, lookZ;
 if (ballCam) {
 const dx = ball.x - car.x;
 const dz = ball.z - car.z;
 const d = Math.hypot(dx, dz) || 1;
-targetX = car.x - (dx / d) * 160;
-targetY = car.y + 75;
-targetZ = car.z - (dz / d) * 160;
+targetX = car.x - (dx / d) * 155;
+targetY = car.y + camHeightOffset;
+targetZ = car.z - (dz / d) * 155;
 lookX = ball.x;
 lookY = Math.max(20, ball.y);
 lookZ = ball.z;
 } else {
-targetX = car.x + Math.sin(car.angle) * 160;
-targetY = car.y + 70;
-targetZ = car.z + Math.cos(car.angle) * 160;
-lookX = car.x - Math.sin(car.angle) * 120;
-lookY = car.y + 20;
-lookZ = car.z - Math.cos(car.angle) * 120;
+// Kombinera bilens vinkel med kameravridningen
+const totalCamAngle = car.angle + camYawRelative;
+targetX = car.x + Math.sin(totalCamAngle) * 160;
+targetY = car.y + camHeightOffset;
+targetZ = car.z + Math.cos(totalCamAngle) * 160;
+lookX = car.x - Math.sin(totalCamAngle) * 100;
+lookY = car.y + 22;
+lookZ = car.z - Math.cos(totalCamAngle) * 100;
 }
-cam.x += (targetX - cam.x) * 0.14;
-cam.y += (targetY - cam.y) * 0.14;
-cam.z += (targetZ - cam.z) * 0.14;
+// Håll kameran innanför arenans väggar så man aldrig hamnar utanför banan!
+const margin = 15;
+targetX = Math.max(-FIELD_W / 2 + margin, Math.min(FIELD_W / 2 - margin, targetX));
+targetZ = Math.max(-FIELD_L / 2 + margin, Math.min(FIELD_L / 2 - margin, targetZ));
+targetY = Math.max(25, targetY);
+cam.x += (targetX - cam.x) * 0.18;
+cam.y += (targetY - cam.y) * 0.18;
+cam.z += (targetZ - cam.z) * 0.18;
 if (shake > 0.2) {
 cam.x += (Math.random() - 0.5) * shake;
 cam.y += (Math.random() - 0.5) * shake;
@@ -376,43 +409,42 @@ return boosting;
 }
 // --- RITA ---
 function draw(boosting) {
-// Himmel
 ctx.fillStyle = "#162233";
 ctx.fillRect(0, 0, canvas.width, canvas.height);
 // Gräsmatta
 drawPoly3D([
-[-FIELD_W/2, 0, -FIELD_L/2],
-[ FIELD_W/2, 0, -FIELD_L/2],
-[ FIELD_W/2, 0,  FIELD_L/2],
-[-FIELD_W/2, 0,  FIELD_L/2]
+[-FIELD_W / 2, 0, -FIELD_L / 2],
+[ FIELD_W / 2, 0, -FIELD_L / 2],
+[ FIELD_W / 2, 0,  FIELD_L / 2],
+[-FIELD_W / 2, 0,  FIELD_L / 2]
 ], "#239b56", "#ffffff");
 // Mittlinje & cirkel
-drawLine3D(-FIELD_W/2, 0, 0, FIELD_W/2, 0, 0, "rgba(255,255,255,0.7)", 4);
+drawLine3D(-FIELD_W / 2, 0, 0, FIELD_W / 2, 0, 0, "rgba(255,255,255,0.7)", 4);
 for (let i = 0; i < 24; i++) {
 const a1 = (i / 24) * Math.PI * 2;
 const a2 = ((i + 1) / 24) * Math.PI * 2;
-drawLine3D(Math.cos(a1)*120, 0, Math.sin(a1)*120, Math.cos(a2)*120, 0, Math.sin(a2)*120, "rgba(255,255,255,0.7)", 4);
+drawLine3D(Math.cos(a1) * 120, 0, Math.sin(a1) * 120, Math.cos(a2) * 120, 0, Math.sin(a2) * 120, "rgba(255,255,255,0.7)", 4);
 }
-// Arenaväggar (wireframe-glas)
+// Arenaväggar
 const wh = 160;
-drawLine3D(-FIELD_W/2, wh, -FIELD_L/2, -FIELD_W/2, wh, FIELD_L/2, "rgba(52,152,219,0.5)", 3);
-drawLine3D( FIELD_W/2, wh, -FIELD_L/2,  FIELD_W/2, wh, FIELD_L/2, "rgba(52,152,219,0.5)", 3);
-drawLine3D(-FIELD_W/2,  0, -FIELD_L/2, -FIELD_W/2, wh, -FIELD_L/2, "rgba(52,152,219,0.5)", 3);
-drawLine3D( FIELD_W/2,  0, -FIELD_L/2,  FIELD_W/2, wh, -FIELD_L/2, "rgba(52,152,219,0.5)", 3);
-drawLine3D(-FIELD_W/2,  0,  FIELD_L/2, -FIELD_W/2, wh,  FIELD_L/2, "rgba(52,152,219,0.5)", 3);
-drawLine3D( FIELD_W/2,  0,  FIELD_L/2,  FIELD_W/2, wh,  FIELD_L/2, "rgba(52,152,219,0.5)", 3);
+drawLine3D(-FIELD_W / 2, wh, -FIELD_L / 2, -FIELD_W / 2, wh, FIELD_L / 2, "rgba(52,152,219,0.5)", 3);
+drawLine3D( FIELD_W / 2, wh, -FIELD_L / 2,  FIELD_W / 2, wh, FIELD_L / 2, "rgba(52,152,219,0.5)", 3);
+drawLine3D(-FIELD_W / 2,  0, -FIELD_L / 2, -FIELD_W / 2, wh, -FIELD_L / 2, "rgba(52,152,219,0.5)", 3);
+drawLine3D( FIELD_W / 2,  0, -FIELD_L / 2,  FIELD_W / 2, wh, -FIELD_L / 2, "rgba(52,152,219,0.5)", 3);
+drawLine3D(-FIELD_W / 2,  0,  FIELD_L / 2, -FIELD_W / 2, wh,  FIELD_L / 2, "rgba(52,152,219,0.5)", 3);
+drawLine3D( FIELD_W / 2,  0,  FIELD_L / 2,  FIELD_W / 2, wh,  FIELD_L / 2, "rgba(52,152,219,0.5)", 3);
 // Målburar
 [
-{ z: -FIELD_L/2, col: "#e67e22", fill: "rgba(230,126,34,0.25)" },
-{ z:  FIELD_L/2, col: "#3498db", fill: "rgba(52,152,219,0.25)" }
+{ z: -FIELD_L / 2, col: "#e67e22", fill: "rgba(230,126,34,0.25)" },
+{ z:  FIELD_L / 2, col: "#3498db", fill: "rgba(52,152,219,0.25)" }
 ].forEach(g => {
 drawPoly3D([
-[-GOAL_W/2, 0, g.z], [-GOAL_W/2, GOAL_H, g.z],
-[ GOAL_W/2, GOAL_H, g.z], [ GOAL_W/2, 0, g.z]
+[-GOAL_W / 2, 0, g.z], [-GOAL_W / 2, GOAL_H, g.z],
+[ GOAL_W / 2, GOAL_H, g.z], [ GOAL_W / 2, 0, g.z]
 ], g.fill, g.col);
-drawLine3D(-GOAL_W/2, 0, g.z, -GOAL_W/2, GOAL_H, g.z, g.col, 6);
-drawLine3D( GOAL_W/2, 0, g.z,  GOAL_W/2, GOAL_H, g.z, g.col, 6);
-drawLine3D(-GOAL_W/2, GOAL_H, g.z, GOAL_W/2, GOAL_H, g.z, g.col, 6);
+drawLine3D(-GOAL_W / 2, 0, g.z, -GOAL_W / 2, GOAL_H, g.z, g.col, 6);
+drawLine3D( GOAL_W / 2, 0, g.z,  GOAL_W / 2, GOAL_H, g.z, g.col, 6);
+drawLine3D(-GOAL_W / 2, GOAL_H, g.z, GOAL_W / 2, GOAL_H, g.z, g.col, 6);
 });
 // Boost-paneler
 boostPads.forEach(pad => {
@@ -442,8 +474,8 @@ car.z - lx * sinA + lz * cosA
 const w = 16, h = 14, l = 26;
 const bFL = localToWorld(-w, 4, -l), bFR = localToWorld(w, 4, -l);
 const bBL = localToWorld(-w, 4,  l), bBR = localToWorld(w, 4,  l);
-const tFL = localToWorld(-w+3, h, -l+6), tFR = localToWorld(w-3, h, -l+6);
-const tBL = localToWorld(-w+3, h,  l-4), tBR = localToWorld(w-3, h,  l-4);
+const tFL = localToWorld(-w + 3, h, -l + 6), tFR = localToWorld(w - 3, h, -l + 6);
+const tBL = localToWorld(-w + 3, h,  l - 4), tBR = localToWorld(w - 3, h,  l - 4);
 drawPoly3D([bFL, bFR, bBR, bBL], "#1b4f72", "#111");
 drawPoly3D([bFL, tFL, tBL, bBL], "#2980b9", "#154360");
 drawPoly3D([bFR, tFR, tBR, bBR], "#2980b9", "#154360");
@@ -457,7 +489,7 @@ const fL = localToWorld(-7, 8, l);
 const fR = localToWorld(7, 8, l);
 drawPoly3D([fL, fR, fTip], "#ff5722", "#ffd700");
 }
-// Boll (endast när det inte är explosion)
+// Boll
 if (goalTimer === 0) {
 const shadow = project(ball.x, 1, ball.z);
 if (shadow) {
@@ -498,7 +530,7 @@ if (pp) {
 ctx.fillStyle = pt.color;
 ctx.globalAlpha = Math.max(0, pt.life);
 const sz = Math.max(2, pt.size * pp.scale);
-ctx.fillRect(pp.sx - sz/2, pp.sy - sz/2, sz, sz);
+ctx.fillRect(pp.sx - sz / 2, pp.sy - sz / 2, sz, sz);
 ctx.globalAlpha = 1;
 }
 });
@@ -509,8 +541,12 @@ draw(boosting);
 requestAnimationFrame(loop);
 }
 loop();
-</script>
-</body>
-</html>
 
 
+
+<FollowUp>
+Testa den uppdaterade kameran! Vill du sedan lägga till:
+* **En AI-motståndare (orange bil)** som kör mot bollen och försöker göra mål på dig
+* **Ljudeffekter** (motorljud, boost och en riktig smäll vid goal explosion)
+* **Dubbelhopp / Flip** i luften när du trycker `Space` två gånger
+</FollowUp>
